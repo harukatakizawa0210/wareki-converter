@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>西暦 ⇄ 和暦 変換</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", sans-serif; margin: 24px; line-height: 1.6; }
+    .card { max-width: 780px; margin: 0 auto; padding: 18px; border: 1px solid #ddd; border-radius: 14px; }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    label { display: block; font-weight: 600; margin-top: 14px; }
+    input, textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #ccc; border-radius: 10px; font-size: 16px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 640px){ .row { grid-template-columns: 1fr; } }
+    .btns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    button { padding: 10px 14px; border: 1px solid #bbb; border-radius: 10px; background: #fff; cursor: pointer; font-size: 14px; }
+    button.primary { border-color: #333; }
+    .out { background: #fafafa; }
+    .hint { color: #555; font-size: 13px; margin-top: 6px; }
+    .err { color: #b00020; font-weight: 600; margin-top: 10px; }
+    .ok { color: #0b6b0b; font-weight: 600; margin-top: 10px; }
+    code { background: #f1f1f1; padding: 2px 6px; border-radius: 6px; }
+    .mini { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>西暦 ⇄ 和暦 変換アプリ（年だけ対応 / Web）</h1>
+
+    <div class="row">
+      <div>
+        <label>西暦（年だけ / 日付）</label>
+        <div class="mini">
+          <input id="adYear" inputmode="numeric" placeholder="年だけ 例：2026" />
+          <input id="adDate" type="date" />
+        </div>
+        <div class="hint">
+          どちらかを入力（両方入れたら<strong>日付</strong>を優先）
+        </div>
+      </div>
+
+      <div>
+        <label for="wareki">和暦（入力）</label>
+        <input id="wareki" type="text" placeholder="例：令和8 / 令和8年 / 令和8年1月13日 / R8-1-13" />
+        <div class="hint">明治/大正/昭和/平成/令和、または M/T/S/H/R 形式に対応</div>
+      </div>
+    </div>
+
+    <div class="btns">
+      <button class="primary" id="toWareki">西暦 → 和暦</button>
+      <button class="primary" id="toAD">和暦 → 西暦</button>
+      <button id="copy">結果をコピー</button>
+      <button id="today">今日をセット</button>
+      <button id="clear">クリア</button>
+    </div>
+
+    <label for="result">結果</label>
+    <textarea id="result" class="out" rows="3" readonly></textarea>
+
+    <div id="msg"></div>
+
+    <p class="hint">
+      対応元号：明治(1868-01-25) / 大正(1912-07-30) / 昭和(1926-12-25) / 平成(1989-01-08) / 令和(2019-05-01)
+    </p>
+  </div>
+
+<script>
+(() => {
+  const ERAS = [
+    { key: "M", name: "明治", start: "1868-01-25" },
+    { key: "T", name: "大正", start: "1912-07-30" },
+    { key: "S", name: "昭和", start: "1926-12-25" },
+    { key: "H", name: "平成", start: "1989-01-08" },
+    { key: "R", name: "令和", start: "2019-05-01" },
+  ].map(e => ({ ...e, startDate: new Date(e.start + "T00:00:00") }));
+
+  const $adYear = document.getElementById("adYear");
+  const $adDate = document.getElementById("adDate");
+  const $wareki = document.getElementById("wareki");
+  const $result = document.getElementById("result");
+  const $msg = document.getElementById("msg");
+
+  const pad2 = n => String(n).padStart(2, "0");
+  const formatADDate = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+
+  function showMsg(text, ok=true){
+    $msg.innerHTML = text ? `<div class="${ok ? "ok":"err"}">${text}</div>` : "";
+  }
+
+  function findEraByDate(d){
+    let era = null;
+    for (const e of ERAS) if (d >= e.startDate) era = e;
+    return era;
+  }
+
+  function adDateToWareki(d){
+    const era = findEraByDate(d);
+    if (!era) throw new Error("対応する元号が見つかりません（明治以前の可能性）");
+    const y = d.getFullYear() - era.startDate.getFullYear() + 1;
+    const yStr = (y === 1) ? "元" : String(y);
+    return `${era.name}${yStr}年${d.getMonth()+1}月${d.getDate()}日`;
+  }
+
+  function adYearToWareki(year){
+    // 年だけは、その年の「1/1」を仮に使って元号判定し、出力は年だけにする
+    const d = new Date(year, 0, 1);
+    const era = findEraByDate(d);
+    if (!era) throw new Error("対応する元号が見つかりません（明治以前の可能性）");
+    const y = year - era.startDate.getFullYear() + 1;
+    if (y <= 0) throw new Error("元号の開始年より前です。");
+    const yStr = (y === 1) ? "元" : String(y);
+    return `${era.name}${yStr}年`;
+  }
+
+  function parseADInput(){
+    // 日付があれば日付優先
+    if ($adDate.value){
+      const d = new Date($adDate.value + "T00:00:00");
+      if (isNaN(d)) throw new Error("西暦の日付が不正です。");
+      return { kind: "date", date: d };
+    }
+    // 年だけ
+    const y = ($adYear.value || "").trim();
+    if (!y) throw new Error("西暦（年 or 日付）を入力してください。");
+    if (!/^\d{4}$/.test(y)) throw new Error("西暦（年）は4桁で入力してください（例：2026）。");
+    const year = parseInt(y, 10);
+    return { kind: "year", year };
+  }
+
+  function normalizeWarekiInput(s){
+    return s.trim()
+      .replace(/[ 　]/g, "")
+      .replace(/－|—|–|―/g, "-")
+      .replace(/元年/g, "1年")
+      .replace(/年|月/g, "/")
+      .replace(/日/g, "")
+      .replace(/／/g, "/")
+      .replace(/-+/g, "-");
+  }
+
+  function parseWareki(s){
+    if (!s || !s.trim()) throw new Error("和暦の入力が空です。");
+    const raw = normalizeWarekiInput(s);
+
+    // 先頭の元号（漢字 or 1文字）
+    const m = raw.match(/^(明治|大正|昭和|平成|令和|M|T|S|H|R)(.*)$/i);
+    if (!m) throw new Error("元号が判別できません（例：令和8 / R8-1-13）。");
+
+    const token = m[1].toUpperCase();
+    const era = ERAS.find(e => e.key === token || e.name === token);
+    if (!era) throw new Error("対応していない元号です。");
+
+    // 後続（年/月/日 または 年だけ）
+    let rest = (m[2] || "");
+    // 「令和8年」→ normalizeで "8/" になりがちなので末尾の"/"は落とす
+    rest = rest.replace(/-+/g, "/").replace(/\/+$/g, "");
+    const parts = rest.split("/").filter(Boolean);
+
+    if (parts.length === 0) throw new Error("年が見つかりません。");
+
+    const yearInEra = parseInt(parts[0], 10);
+    if (!(yearInEra > 0)) throw new Error("年の形式が不正です。");
+
+    // 年だけ
+    if (parts.length === 1){
+      const adYear = era.startDate.getFullYear() + (yearInEra - 1);
+      return { kind: "year", adYear, era, yearInEra };
+    }
+
+    // 年月 or 年月日
+    const month = parseInt(parts[1], 10);
+    const day   = parts.length >= 3 ? parseInt(parts[2], 10) : 1;
+
+    if (!(month >= 1 && month <= 12)) throw new Error("月が不正です（1〜12）。");
+    if (!(day >= 1 && day <= 31)) throw new Error("日が不正です（1〜31）。");
+
+    const adYear = era.startDate.getFullYear() + (yearInEra - 1);
+    const d = new Date(adYear, month - 1, day);
+
+    // 実在日付チェック
+    if (d.getFullYear() !== adYear || d.getMonth() !== month-1 || d.getDate() !== day)
+      throw new Error("存在しない日付です（例：2月31日）。");
+
+    // 期間チェック（開始日より前、または次の元号以降）
+    if (d < era.startDate)
+      throw new Error(`${era.name}の開始日より前です（開始日：${formatADDate(era.startDate)}）。`);
+
+    const idx = ERAS.findIndex(e => e.key === era.key);
+    const next = ERAS[idx+1];
+    if (next && d >= next.startDate)
+      throw new Error(`${era.name}の期間を超えています（次の元号開始日：${formatADDate(next.startDate)}）。`);
+
+    return { kind: "date", date: d };
+  }
+
+  // --- buttons ---
+  document.getElementById("toWareki").addEventListener("click", () => {
+    try{
+      showMsg("");
+      const ad = parseADInput();
+
+      if (ad.kind === "date"){
+        const w = adDateToWareki(ad.date);
+        $result.value = `${formatADDate(ad.date)} → ${w}`;
+      } else {
+        const w = adYearToWareki(ad.year);
+        $result.value = `${ad.year}年 → ${w}`;
+      }
+      showMsg("変換しました。");
+    } catch(e){
+      showMsg(e.message, false);
+      $result.value = "";
+    }
+  });
+
+  document.getElementById("toAD").addEventListener("click", () => {
+    try{
+      showMsg("");
+      const w = parseWareki($wareki.value);
+
+      if (w.kind === "year"){
+        $result.value = `${$wareki.value.trim()} → ${w.adYear}年`;
+        // 年だけは date input へは入れない（誤解防止）
+        $adDate.value = "";
+        $adYear.value = String(w.adYear);
+      } else {
+        const ad = w.date;
+        $result.value = `${$wareki.value.trim()} → ${formatADDate(ad)}（${adDateToWareki(ad)}）`;
+        $adDate.value = formatADDate(ad);
+        $adYear.value = "";
+      }
+      showMsg("変換しました。");
+    } catch(e){
+      showMsg(e.message, false);
+      $result.value = "";
+    }
+  });
+
+  document.getElementById("copy").addEventListener("click", async () => {
+    try{
+      if (!$result.value) throw new Error("先に変換してください。");
+      await navigator.clipboard.writeText($result.value);
+      showMsg("コピーしました。");
+    } catch(e){
+      showMsg(e.message || "コピーできませんでした。", false);
+    }
+  });
+
+  document.getElementById("today").addEventListener("click", () => {
+    const now = new Date();
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    $adDate.value = formatADDate(d);
+    $adYear.value = "";
+    showMsg("今日の日付をセットしました。");
+  });
+
+  document.getElementById("clear").addEventListener("click", () => {
+    $adYear.value = "";
+    $adDate.value = "";
+    $wareki.value = "";
+    $result.value = "";
+    showMsg("");
+  });
+})();
+
+/* 既存コードの下に追加 */
+
+// Enterキーで自動変換
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+
+  // textarea内のEnterは無視（改行させないため）
+  if (e.target.tagName === "TEXTAREA") return;
+
+  e.preventDefault(); // フォーム送信などを防ぐ
+
+  const wareki = document.getElementById("wareki").value.trim();
+  const adYear = document.getElementById("adYear").value.trim();
+  const adDate = document.getElementById("adDate").value.trim();
+
+  // 和暦が入っていれば → 和暦 → 西暦
+  if (wareki) {
+    document.getElementById("toAD").click();
+    return;
+  }
+
+  // 西暦（年 or 日付）が入っていれば → 西暦 → 和暦
+  if (adYear || adDate) {
+    document.getElementById("toWareki").click();
+    return;
+  }
+});
+
+</script>
+</body>
+</html>
